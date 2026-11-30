@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/MiguelFPP/tui-ssh/internal/domain"
 	"github.com/MiguelFPP/tui-ssh/internal/testutil/fakes"
@@ -232,7 +233,7 @@ func TestLogsOpenAndClose(t *testing.T) {
 	if len(m.LogLines()) != 2 {
 		t.Errorf("LogLines = %v, want the two lines", m.LogLines())
 	}
-	if view := m.View(); !strings.Contains(view, "logs") {
+	if view := m.View(); !strings.Contains(view, "LOGS") {
 		t.Errorf("logs view = %q", view)
 	}
 
@@ -353,9 +354,82 @@ func TestViewStates(t *testing.T) {
 	m = load(t, m)
 
 	view := m.View()
-	for _, want := range []string{"túneles", "web", "activo", "127.0.0.1:5432", "db.internal:5432"} {
+	for _, want := range []string{"TÚNELES", "web", "activo", "127.0.0.1:5432", "db.internal:5432"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
+		}
+	}
+}
+
+// TestViewDrawsThePanelChrome pins the fixed header and footer of the redesign:
+// the panel opens with TÚNELES, names its columns and closes with its keys.
+func TestViewDrawsThePanelChrome(t *testing.T) {
+	service := &fakes.Tunnels{Value: []domain.Tunnel{tunnel("web-L1-2", "web", domain.TunnelActive)}}
+	m := load(t, newPanel(service))
+
+	lines := strings.Split(m.View(), "\n")
+	if !strings.Contains(lines[0], "TÚNELES") {
+		t.Errorf("header = %q, want TÚNELES", lines[0])
+	}
+	if !strings.Contains(lines[0], "alcance") {
+		t.Errorf("header = %q, want the scope on the right", lines[0])
+	}
+	for _, want := range []string{"HOST", "TIPO", "ESCUCHA", "DESTINO", "ESTADO", "NOMBRE"} {
+		if !strings.Contains(lines[1], want) {
+			t.Errorf("column header = %q, want %q", lines[1], want)
+		}
+	}
+
+	footer := lines[len(lines)-1]
+	for _, want := range []string{"start", "stop", "restart", "logs", "alcance", "refrescar"} {
+		if !strings.Contains(footer, want) {
+			t.Errorf("footer = %q, want %q", footer, want)
+		}
+	}
+}
+
+// TestSelectedRowPaintsTheFullWidth checks that the cursor paints the whole row,
+// with the marker in the first cell and the state still readable as text.
+func TestSelectedRowPaintsTheFullWidth(t *testing.T) {
+	service := &fakes.Tunnels{Value: []domain.Tunnel{tunnel("web-L1-2", "web", domain.TunnelActive)}}
+	m := load(t, newPanel(service))
+
+	lines := strings.Split(m.View(), "\n")
+	row := lines[2] // header, column header, first tunnel
+
+	if width := lipgloss.Width(row); width != 100 {
+		t.Errorf("selected row width = %d, want 100", width)
+	}
+	if !strings.Contains(row, "▏") {
+		t.Errorf("selected row lacks the marker: %q", row)
+	}
+	if !strings.Contains(row, "activo") {
+		t.Errorf("selected row lost the state text: %q", row)
+	}
+
+	view := m.View()
+	for _, corner := range []string{"╭", "╮", "╰", "╯"} {
+		if strings.Contains(view, corner) {
+			t.Errorf("the panel is framed with %q:\n%s", corner, view)
+		}
+	}
+}
+
+// TestStateColumnKeepsItsText covers the semantic colours: the state is written,
+// never encoded only in the colour of the row.
+func TestStateColumnKeepsItsText(t *testing.T) {
+	service := &fakes.Tunnels{Value: []domain.Tunnel{
+		tunnel("a-L1-2", "a", domain.TunnelActive),
+		tunnel("b-L1-2", "b", domain.TunnelStarting),
+		tunnel("c-L1-2", "c", domain.TunnelFailed),
+		tunnel("d-L1-2", "d", domain.TunnelStopped),
+	}}
+	m := load(t, newPanel(service))
+
+	view := m.View()
+	for _, want := range []string{"activo", "iniciando", "fallido", "detenido"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view lost the state %q:\n%s", want, view)
 		}
 	}
 }

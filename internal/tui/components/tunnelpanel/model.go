@@ -947,27 +947,37 @@ func (m Model) View() string {
 	}
 
 	lines := make([]string, 0, m.height)
-	lines = append(lines, styles.TitlePlain.Render(common.Truncate(m.titleText(), m.width)))
-	lines = append(lines, styles.Header.Render(common.Truncate(columnHeader(), m.width)))
+	lines = append(lines, m.headerRow())
+	lines = append(lines, styles.Header.Render(common.Pad(columnHeader(), m.width)))
 
 	switch {
 	case m.confirm != confirmNone:
 		lines = append(lines, m.confirmLines()...)
 	default:
 		if state, ok := m.stateLine(); ok {
-			lines = append(lines, state)
+			lines = append(lines, common.PadLines([]string{state}, m.bodyHeight())...)
 		} else {
 			lines = append(lines, m.bodyRows()...)
 		}
-		lines = append(lines, styles.MetaPlain.Render(common.Truncate(m.footerText(), m.width)))
+		lines = append(lines, m.footerRow())
 	}
 
 	return strings.Join(lines, "\n")
 }
 
-// titleText is the header: identity, scope, state and the selection.
-func (m Model) titleText() string {
-	parts := []string{"túneles", m.scopeLabel}
+// headerRow is the fixed band of the panel: the identity on the left and the
+// scope, the state, the count and the selection on the right.
+func (m Model) headerRow() string {
+	return common.PanelHeader(
+		styles.SectionTitle.Render("TÚNELES"),
+		styles.HeaderMeta.Render(m.headerMeta()),
+		m.width,
+	)
+}
+
+// headerMeta is the right block of the header.
+func (m Model) headerMeta() string {
+	parts := []string{m.scopeLabel}
 	if state := m.stateLabel(); state != "" {
 		parts = append(parts, state)
 	}
@@ -1027,50 +1037,53 @@ func (m Model) bodyRows() []string {
 
 	window := make([]string, 0, height)
 	for i := start; i < end; i++ {
-		line := common.Truncate(tunnelRow(rows[i]), m.width)
+		tunnel := rows[i]
 		if i == m.cursor {
-			line = styles.CursorPlain.Render(line)
+			window = append(window, common.SelectedRow(
+				common.Truncate(tunnelRow(tunnel), m.width), m.width))
+
+			continue
 		}
 
-		window = append(window, line)
+		window = append(window, common.Pad(tunnelRowLine(tunnel), m.width))
 	}
 
 	return common.PadLines(window, height)
 }
 
-// footerText lists the keys of the panel and the notice of the last action.
-func (m Model) footerText() string {
-	parts := make([]string, 0, 10)
+// footerRow lists the keys of the panel and the notice of the last action.
+func (m Model) footerRow() string {
+	pairs := make([][2]string, 0, 9)
 	if m.notice != "" {
-		parts = append(parts, m.notice)
+		pairs = append(pairs, [2]string{"", m.notice})
 	}
 	if m.err != nil && len(m.all) > 0 {
-		parts = append(parts, "error: "+describeError(m.err))
+		pairs = append(pairs, [2]string{"", "error: " + describeError(m.err)})
 	}
 
-	parts = append(parts,
-		m.keys.Label(keymap.ActionTunnelUp)+"/"+m.keys.Label(keymap.ActionTunnelDown)+": mover",
-		m.keys.Label(keymap.ActionTunnelStart)+": start",
-		m.keys.Label(keymap.ActionTunnelStop)+": stop",
-		m.keys.Label(keymap.ActionTunnelRestart)+": restart",
-		m.keys.Label(keymap.ActionTunnelLogs)+": logs",
-		m.keys.Label(keymap.ActionTunnelScope)+": alcance",
-		m.keys.Label(keymap.ActionTunnelRefresh)+": refrescar",
+	pairs = append(pairs,
+		[2]string{m.keys.Label(keymap.ActionTunnelStart), "start"},
+		[2]string{m.keys.Label(keymap.ActionTunnelStop), "stop"},
+		[2]string{m.keys.Label(keymap.ActionTunnelRestart), "restart"},
+		[2]string{m.keys.Label(keymap.ActionTunnelLogs), "logs"},
+		[2]string{m.keys.Label(keymap.ActionTunnelScope), "alcance"},
+		[2]string{m.keys.Label(keymap.ActionTunnelRefresh), "refrescar"},
 	)
 
-	return strings.Join(parts, columnSeparator)
+	return common.Pad(common.PanelFooter(pairs, m.width), m.width)
 }
 
 // confirmLines renders the confirmation over the body of the panel.
 func (m Model) confirmLines() []string {
 	lines := make([]string, 0, m.bodyHeight()+footerRows)
-	lines = append(lines, styles.TitlePlain.Render(common.Truncate("confirmar · "+m.confirm.question(), m.width)))
+	lines = append(lines, styles.ModalTitle.Render(
+		common.Truncate("confirmar · "+m.confirm.question(), m.width)))
 
 	if m.writing {
-		lines = append(lines, styles.MetaPlain.Render("actuando…"))
+		lines = append(lines, styles.ModalHint.Render("actuando…"))
 	}
 
-	lines = append(lines, styles.MetaPlain.Render(common.Truncate(
+	lines = append(lines, styles.ModalHint.Render(common.Truncate(
 		m.keys.Label(keymap.ActionTunnelConfirmYes)+": confirmar · "+
 			m.keys.Label(keymap.ActionTunnelConfirmNo)+": cancelar", m.width)))
 
@@ -1089,28 +1102,28 @@ func (k confirmKind) question() string {
 	}
 }
 
-// logsView renders the logs title, the scrollable viewport and its hints.
+// logsView renders the logs header, the scrollable viewport and its footer.
 func (m Model) logsView() string {
-	footer := m.keys.Label(keymap.ActionLogsClose) + ": cerrar · " +
-		m.keys.Label(keymap.ActionLogsReload) + ": recargar · ↑/↓, rueda: desplazar"
+	lines := make([]string, 0, m.height)
+	lines = append(lines, common.PanelHeader(
+		styles.SectionTitle.Render("LOGS"),
+		styles.HeaderMeta.Render(m.logsMeta()),
+		m.width,
+	))
+	lines = append(lines, m.viewport.View())
+	lines = append(lines, common.Pad(common.PanelFooter(m.logsPairs(), m.width), m.width))
 
-	switch {
-	case m.logsErr != nil:
-		footer = "error: " + describeError(m.logsErr)
-	case len(m.logLines) == 0:
-		footer = "sin salida del master · " + m.keys.Label(keymap.ActionLogsClose) + ": cerrar"
-	}
-
-	return strings.Join([]string{
-		styles.TitlePlain.Render(common.Truncate(m.logsTitle(), m.width)),
-		m.viewport.View(),
-		styles.MetaPlain.Render(common.Truncate(footer, m.width)),
-	}, "\n")
+	return strings.Join(lines, "\n")
 }
 
-// logsTitle names the tunnel of the open logs.
-func (m Model) logsTitle() string {
-	parts := []string{"logs", m.logsName, lineLabel(len(m.logLines))}
+// logsMeta names the tunnel of the open logs and the size of the capture.
+func (m Model) logsMeta() string {
+	parts := make([]string, 0, 4)
+	if m.logsName != "" {
+		parts = append(parts, m.logsName)
+	}
+	parts = append(parts, lineLabel(len(m.logLines)))
+
 	if m.logs.Truncated {
 		parts = append(parts, "truncado")
 	}
@@ -1118,8 +1131,41 @@ func (m Model) logsTitle() string {
 	return strings.Join(parts, columnSeparator)
 }
 
-// tunnelRow renders one table row with fixed columns.
+// logsPairs lists the keys of the logs scope, with the read failure first when
+// there is one.
+func (m Model) logsPairs() [][2]string {
+	pairs := make([][2]string, 0, 4)
+	switch {
+	case m.logsErr != nil:
+		pairs = append(pairs, [2]string{"", "error: " + describeError(m.logsErr)})
+	case len(m.logLines) == 0:
+		pairs = append(pairs, [2]string{"", "sin salida del master"})
+	}
+
+	pairs = append(pairs,
+		[2]string{m.keys.Label(keymap.ActionLogsClose), "cerrar"},
+		[2]string{m.keys.Label(keymap.ActionLogsReload), "recargar"},
+		[2]string{m.keys.Label(keymap.ActionLogsUp) + "/" + m.keys.Label(keymap.ActionLogsDown), "desplazar"},
+	)
+
+	return pairs
+}
+
+// tunnelRow renders one table row with fixed columns and plain text.
 func tunnelRow(tunnel domain.Tunnel) string {
+	state := common.PadRight(common.Truncate(stateLabel(tunnel), stateColumn), stateColumn)
+
+	return tunnelRowColumns(tunnel, state)
+}
+
+// tunnelRowLine renders one unselected table row, colouring the state column by
+// meaning while keeping it readable as text on its own.
+func tunnelRowLine(tunnel domain.Tunnel) string {
+	return tunnelRowColumns(tunnel, stateCell(tunnel))
+}
+
+// tunnelRowColumns joins the fixed columns around an already rendered state cell.
+func tunnelRowColumns(tunnel domain.Tunnel, state string) string {
 	spec := tunnel.Spec.Normalize()
 
 	bind := formatHostPort(spec.Bind.Addr, tunnel.EffectivePort())
@@ -1133,20 +1179,37 @@ func tunnelRow(tunnel domain.Tunnel) string {
 		common.PadRight(spec.Direction.Flag(), directionColumn),
 		common.PadRight(common.Truncate(bind, bindColumn), bindColumn),
 		common.PadRight(common.Truncate(target, targetColumn), targetColumn),
-		common.PadRight(common.Truncate(stateLabel(tunnel), stateColumn), stateColumn),
+		state,
 		tunnel.Spec.Label(),
 	}, columnGap)
+}
+
+// stateCell renders the state of a tunnel padded to its column: the colour is
+// decoration, the word is what tells the state apart.
+func stateCell(tunnel domain.Tunnel) string {
+	label := common.PadRight(stateLabel(tunnel), stateColumn)
+
+	switch tunnel.State {
+	case domain.TunnelActive:
+		return styles.ActivePlain.Render(label)
+	case domain.TunnelStarting:
+		return styles.WarnPlain.Render(label)
+	case domain.TunnelFailed:
+		return styles.FailPlain.Render(label)
+	default:
+		return styles.MetaPlain.Render(label)
+	}
 }
 
 // columnHeader names the columns of the table.
 func columnHeader() string {
 	return strings.Join([]string{
-		common.PadRight("host", hostColumn),
-		common.PadRight("tipo", directionColumn),
-		common.PadRight("escucha", bindColumn),
-		common.PadRight("destino", targetColumn),
-		common.PadRight("estado", stateColumn),
-		"nombre",
+		common.PadRight("HOST", hostColumn),
+		common.PadRight("TIPO", directionColumn),
+		common.PadRight("ESCUCHA", bindColumn),
+		common.PadRight("DESTINO", targetColumn),
+		common.PadRight("ESTADO", stateColumn),
+		"NOMBRE",
 	}, columnGap)
 }
 

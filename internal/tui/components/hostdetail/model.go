@@ -118,41 +118,76 @@ func (m Model) Host() (domain.Host, bool) {
 	return m.host, m.hasHost
 }
 
-// View renders the detail of the selection.
+// View renders the header, the detail of the selection and the fixed footer.
 func (m Model) View() string {
+	lines := make([]string, 0, m.height)
+	lines = append(lines, m.headerRow())
+
 	if !m.hasHost || m.height <= 0 {
-		return strings.Join(common.PadLines(
-			[]string{styles.Placeholder.Render("selecciona un host")}, m.height), "\n")
+		body := []string{styles.Placeholder.Render(common.Pad("selecciona un host", m.width))}
+		lines = append(lines, common.PadLines(body, max(m.height-1, 0))...)
+
+		return strings.Join(common.PadLines(lines, m.height), "\n")
 	}
 
-	lines := make([]string, 0, m.height)
-	lines = append(lines, m.titleLine(), "")
+	body := make([]string, 0, m.height)
+	body = append(body, "")
 
 	for _, row := range m.rows() {
-		lines = append(lines, m.rowLine(row))
+		body = append(body, m.rowLine(row))
 	}
 
 	if forwards := m.forwardLines(); len(forwards) > 0 {
-		lines = append(lines, "", styles.Header.Render(common.Pad("forwards", m.width)))
-		lines = append(lines, forwards...)
+		body = append(body, "", styles.SubTab.Render("FORWARDS"))
+		body = append(body, forwards...)
 	}
 
-	lines = append(lines, "", styles.MetaPlain.Render(common.Pad(m.hint(), m.width)))
+	room := max(m.height-2, 0)
+	if len(body) > room {
+		body = body[:room]
+	}
+	lines = append(lines, common.PadLines(body, room)...)
+	lines = append(lines, m.footerRow())
 
 	return strings.Join(common.PadLines(lines, m.height), "\n")
 }
 
-// titleLine names the host and its tags.
-func (m Model) titleLine() string {
-	parts := []string{styles.TitlePlain.Render(m.host.Label())}
-	if len(m.host.Tags) > 0 {
-		parts = append(parts, styles.TagPlain.Render("#"+strings.Join(m.host.Tags, " #")))
-	}
-	if m.resolve && m.resolved.Approximate {
-		parts = append(parts, styles.WarnPlain.Render("resolución aproximada"))
+// headerRow is the fixed band of the panel: the identity on the left and the
+// host, its tags and the resolution caveat on the right.
+func (m Model) headerRow() string {
+	return common.PanelHeader(
+		styles.SectionTitle.Render("DETALLE"),
+		styles.HeaderMeta.Render(m.headerMeta()),
+		m.width,
+	)
+}
+
+// headerMeta is the right block of the header.
+func (m Model) headerMeta() string {
+	if !m.hasHost {
+		return ""
 	}
 
-	return common.Clip(strings.Join(parts, " "), m.width)
+	parts := []string{m.host.Label()}
+	if len(m.host.Tags) > 0 {
+		parts = append(parts, "#"+strings.Join(m.host.Tags, " #"))
+	}
+	if m.resolve && m.resolved.Approximate {
+		parts = append(parts, "resolución aproximada")
+	}
+
+	return strings.Join(parts, " ")
+}
+
+// footerRow names the keys that act on the selection.
+func (m Model) footerRow() string {
+	pairs := [][2]string{
+		{m.keys.Label(keymap.ActionHostConnect), "conectar"},
+		{m.keys.Label(keymap.ActionHostTunnel), "túnel"},
+		{m.keys.Label(keymap.ActionHostTags), "etiquetas"},
+	}
+
+	return common.Pad(common.PanelFooter(pairs, m.width), m.width)
 }
 
 // rows is the key/value block: effective resolution first, then provenance.
@@ -182,11 +217,10 @@ func (m Model) rows() []domain.KeyValue {
 
 // rowLine renders one key/value row with the label in a fixed column.
 func (m Model) rowLine(row domain.KeyValue) string {
-	label := common.PadRight(row.Key, labelColumn)
-
+	label := common.Pad(common.Truncate(row.Key, labelColumn), labelColumn)
 	room := max(m.width-labelColumn, 1)
 
-	return styles.ValuePlain.Render(label) + common.Truncate(row.Value, room)
+	return styles.ValuePlain.Render(label) + common.Pad(common.Truncate(row.Value, room), room)
 }
 
 // forwardLines renders the declared forwards of the host.
@@ -201,17 +235,6 @@ func (m Model) forwardLines() []string {
 	}
 
 	return lines
-}
-
-// hint names the keys that act on the selection.
-func (m Model) hint() string {
-	parts := []string{
-		m.keys.Label(keymap.ActionHostConnect) + " conectar",
-		m.keys.Label(keymap.ActionHostTunnel) + " túnel",
-		m.keys.Label(keymap.ActionHostTags) + " etiquetas",
-	}
-
-	return strings.Join(parts, common.ColumnSeparator)
 }
 
 // sourceLabel renders where the block was declared.

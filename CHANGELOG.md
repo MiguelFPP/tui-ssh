@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+### Changed
+
+- Rediseño visual con el sistema Tokyo Night: tema de 13 colores, chrome de tres
+  filas (title bar, pestañas numeradas y status bar), paneles sin cajas con
+  cabecera y footer fijos, divisor de una celda y selección de fila completa con
+  el marcador `▏`.
+- El toast pasa a un overlay abajo a la derecha y los modales usan fondo `Modal`
+  con marco redondeado y borde de acento cuando tienen el foco.
+- Los anchos se calculan en celdas de terminal (`lipgloss.Width`) en lugar de
+  runes, así los alias y etiquetas CJK o emoji no desalinean las columnas.
+
+### Added
+
+- Tokens de chrome, selección, overlays y texto, más los helpers compartidos
+  `PanelHeader`, `PanelFooter` y `SelectedRow` para las cabeceras, los footers y
+  la selección de los paneles.
+
 ## [0.1.1]
 
 ### Security

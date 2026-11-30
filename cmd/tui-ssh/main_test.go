@@ -24,6 +24,21 @@ func TestVersionLine(t *testing.T) {
 	}
 }
 
+func TestBuildLabelDoesNotRepeatTheProgramName(t *testing.T) {
+	originalVersion, originalCommit := version, commit
+	t.Cleanup(func() { version, commit = originalVersion, originalCommit })
+
+	version, commit = "0.1.0", "dev"
+	if got := buildLabel(); got != "0.1.0" {
+		t.Errorf("buildLabel = %q, want the bare version", got)
+	}
+
+	version, commit = "0.1.0", "abc1234"
+	if got := buildLabel(); got != "0.1.0 (abc1234)" {
+		t.Errorf("buildLabel = %q, want the commit appended", got)
+	}
+}
+
 func TestPrintThemes(t *testing.T) {
 	var buf bytes.Buffer
 	printThemes(&buf)

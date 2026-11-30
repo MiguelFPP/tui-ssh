@@ -5,8 +5,11 @@ package common
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/MiguelFPP/tui-ssh/internal/tui/styles"
 )
 
 // ResetStyle closes the attributes a clipped panel row may leave open.
@@ -46,13 +49,13 @@ func Pad(line string, width int) string {
 	return line
 }
 
-// PadRight pads a plain, unstyled string to width runes with spaces.
+// PadRight pads a plain, unstyled string to width cells with spaces.
 func PadRight(text string, width int) string {
 	if width <= 0 {
 		return text
 	}
 
-	gap := width - len([]rune(text))
+	gap := width - CellWidth(text)
 	if gap <= 0 {
 		return text
 	}
@@ -60,7 +63,102 @@ func PadRight(text string, width int) string {
 	return text + strings.Repeat(" ", gap)
 }
 
-// Clip cuts a styled string to width visible cells, keeping the ANSI intact.
+// CellWidth is the number of terminal cells a rendered string occupies.
+func CellWidth(s string) int {
+	return lipgloss.Width(s)
+}
+
+// PanelHeader builds a header bar of exactly width cells on the sub-bar surface.
+// Both blocks arrive already styled; the gap between them is filled with SubBar,
+// so a SectionTitle on the left and a HeaderMeta on the right read as one band.
+// The left block keeps its cells first and the right one is clipped when the two
+// do not fit, so a panel with a long identity must budget the space it leaves.
+func PanelHeader(left, right string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+
+	left = Clip(left, width)
+	if left != "" {
+		left += ResetStyle // a clipped style must not bleed into the gap
+	}
+	leftWidth := CellWidth(left)
+
+	right = Clip(right, max(width-leftWidth, 0))
+	if right != "" {
+		right += ResetStyle
+	}
+	rightWidth := CellWidth(right)
+
+	gap := max(width-leftWidth-rightWidth, 0)
+
+	return left + styles.SubBar.Render(strings.Repeat(" ", gap)) + right
+}
+
+// PanelFooter joins key/description pairs with the column separator, styling the
+// key with HelpKey and the description with FooterMeta. Pairs that do not fit are
+// skipped, and an empty width returns no row at all. An empty key renders the
+// description alone, which is how a panel shows a notice beside its shortcuts.
+func PanelFooter(pairs [][2]string, width int) string {
+	return footerWith(pairs, width, styles.HelpKey, styles.FooterMeta)
+}
+
+// ModalFooter is PanelFooter on the modal surface: the keys keep the modal
+// background so a hint never punches a hole in the overlay.
+func ModalFooter(pairs [][2]string, width int) string {
+	return footerWith(pairs, width, styles.ModalKey, styles.ModalHint)
+}
+
+// footerWith joins the pairs with the given key and description tokens.
+func footerWith(pairs [][2]string, width int, keyStyle, descStyle lipgloss.Style) string {
+	if width <= 0 {
+		return ""
+	}
+
+	row := ""
+	for _, pair := range pairs {
+		key, desc := pair[0], pair[1]
+		if key == "" && desc == "" {
+			continue
+		}
+
+		segment := descStyle.Render(desc)
+		switch {
+		case key == "":
+			// A notice keeps the description style only.
+		case desc == "":
+			segment = keyStyle.Render(key)
+		default:
+			segment = keyStyle.Render(key) + descStyle.Render(" "+desc)
+		}
+
+		next := segment
+		if row != "" {
+			next = row + descStyle.Render(ColumnSeparator) + segment
+		}
+		if CellWidth(next) > width {
+			continue
+		}
+
+		row = next
+	}
+
+	return row
+}
+
+// SelectedRow paints a full row: the marker owns the first cell and the selection
+// surface covers the rest. text must be plain, because nesting a style inside the
+// selection would reset the background halfway through the row.
+func SelectedRow(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+
+	return styles.SelectionMarker.Render("▏") + styles.Selection.Render(Pad(" "+text, max(width-1, 0)))
+}
+
+// Clip cuts a styled string to width visible cells, keeping the ANSI intact. A
+// wide rune that would straddle the limit is dropped instead of half-rendered.
 func Clip(s string, width int) string {
 	if width <= 0 {
 		return ""
@@ -85,19 +183,31 @@ func Clip(s string, width int) string {
 
 			continue
 		}
-		if visible >= width {
+
+		cells := runeCells(r)
+		if cells > 0 && visible+cells > width {
 			break
 		}
 
 		b.WriteRune(r)
-		visible++
+		visible += cells
 	}
 
 	return b.String()
 }
 
+// runeCells is the number of terminal cells one rune occupies. Control characters
+// take none; combining marks report zero through lipgloss.
+func runeCells(r rune) int {
+	if r < ' ' || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+		return 0
+	}
+
+	return lipgloss.Width(string(r))
+}
+
 // Tail returns an ANSI line from its n-th visible cell, keeping the escapes of
-// that cell.
+// that cell. A wide rune crossed by the boundary is skipped as a whole.
 func Tail(s string, cells int) string {
 	if cells <= 0 {
 		return s
@@ -117,32 +227,53 @@ func Tail(s string, cells int) string {
 			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
 				inEscape = false
 			}
-		case visible == cells:
-			return pending.String() + s[i:]
 		default:
-			visible++
-			pending.Reset()
+			width := runeCells(r)
+			if width > 0 && visible >= cells {
+				return pending.String() + s[i:]
+			}
+			if width > 0 && visible+width > cells {
+				return pending.String() + s[i+utf8.RuneLen(r):]
+			}
+
+			visible += width
+			if width > 0 {
+				pending.Reset()
+			} else {
+				pending.WriteRune(r)
+			}
 		}
 	}
 
 	return ""
 }
 
-// Truncate shortens a plain string to width runes, appending an ellipsis.
+// Truncate shortens a plain string to width cells, appending an ellipsis.
 func Truncate(text string, width int) string {
 	if width <= 0 {
 		return text
 	}
-
-	runes := []rune(text)
-	if len(runes) <= width {
+	if CellWidth(text) <= width {
 		return text
 	}
 	if width == 1 {
 		return "…"
 	}
 
-	return string(runes[:width-1]) + "…"
+	var b strings.Builder
+	used := 0
+
+	for _, r := range text {
+		runeWidth := runeCells(r)
+		if runeWidth > 0 && used+runeWidth > width-1 {
+			break
+		}
+
+		b.WriteRune(r)
+		used += runeWidth
+	}
+
+	return b.String() + "…"
 }
 
 // InnerCells returns the cells left by the frame of a box, never negative.

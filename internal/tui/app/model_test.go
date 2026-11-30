@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/MiguelFPP/tui-ssh/internal/config"
 	"github.com/MiguelFPP/tui-ssh/internal/domain"
@@ -542,6 +543,155 @@ func TestViewRendersTheLayout(t *testing.T) {
 	}
 }
 
+func TestTitleBarShowsTheVersion(t *testing.T) {
+	h := newHarness(t, hosts()...)
+	h.model.version = "v9.9.9"
+
+	lines := strings.Split(h.model.View().Content, "\n")
+	title := lines[0]
+	for _, want := range []string{"tui-ssh", "—", ".../.ssh/config", "v9.9.9"} {
+		if !strings.Contains(title, want) {
+			t.Errorf("title bar = %q, want %q", title, want)
+		}
+	}
+	if strings.Contains(lines[1], "v9.9.9") {
+		t.Errorf("the build label leaked into the tab row: %q", lines[1])
+	}
+}
+
+func TestTabsAreNumbered(t *testing.T) {
+	h := newHarness(t, hosts()...)
+	h.model = applyCmd(t, h.model, h.model.Init())
+
+	row := strings.Split(h.model.View().Content, "\n")[1]
+	for _, want := range []string{"1 Hosts", "2 Túneles", "3 Config"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("tab row = %q, want %q", row, want)
+		}
+	}
+}
+
+func TestTabHitboxesFollowThePaddedLabels(t *testing.T) {
+	h := newHarness(t, hosts()...)
+
+	for tab := Tab(0); tab < tabCount; tab++ {
+		rect := h.model.tabRects[tab]
+		want := lipgloss.Width(tabLabel(tab)) + 2*tabPad
+		if rect.Dx() != want {
+			t.Errorf("tab %d rect = %v, want %d cells", tab, rect, want)
+		}
+	}
+
+	rect := h.model.tabRects[ConfigTab]
+	h.model = run(t, h.model, tea.MouseClickMsg{X: rect.Min.X + rect.Dx()/2, Y: rect.Min.Y})
+	if h.model.Tab() != ConfigTab {
+		t.Errorf("click on the third label went to %v, want Config", h.model.Tab())
+	}
+}
+
+func TestBasePanelsDrawNoFrame(t *testing.T) {
+	h := newHarness(t, hosts()...)
+	h.model = applyCmd(t, h.model, h.model.Init())
+
+	lines := strings.Split(h.model.View().Content, "\n")
+	first, last := headerRows, len(lines)-footerRows
+	for index := first; index < last; index++ {
+		for _, corner := range []string{"╭", "╮", "╰", "╯"} {
+			if strings.Contains(lines[index], corner) {
+				t.Fatalf("body row %d is framed: %q", index, lines[index])
+			}
+		}
+	}
+
+	if !strings.Contains(lines[first], "│") {
+		t.Errorf("the split divider is missing from the first body row: %q", lines[first])
+	}
+}
+
+func TestOverlaysKeepTheirFrame(t *testing.T) {
+	h := newHarness(t, hosts()...)
+
+	h.model = run(t, h.model, key('?'))
+	if view := h.model.View().Content; !strings.Contains(view, "╭") {
+		t.Errorf("the help overlay lost its frame:\n%s", view)
+	}
+}
+
+func TestToastOverlaySitsAtTheBottomRight(t *testing.T) {
+	h := newHarness(t, hosts()...)
+	h.model = applyCmd(t, h.model, h.model.Init())
+	h.model.toast = toastPrefix + "guardado"
+
+	width, height := h.model.canvas()
+	lines := strings.Split(h.model.View().Content, "\n")
+	if len(lines) != height {
+		t.Fatalf("view has %d rows, want %d", len(lines), height)
+	}
+
+	row := -1
+	for index, line := range lines {
+		if strings.Contains(line, "guardado") {
+			row = index
+		}
+	}
+	if row < 0 {
+		t.Fatalf("the toast is not rendered:\n%s", strings.Join(lines, "\n"))
+	}
+	if row != height-4 {
+		t.Errorf("toast row = %d, want %d: two rows above the status bar", row, height-4)
+	}
+	if strings.Contains(lines[row], toastPrefix) {
+		t.Errorf("toast = %q, want the notify prefix hidden", lines[row])
+	}
+	if strings.Contains(lines[height-1], "guardado") {
+		t.Errorf("the toast must not live in the status bar: %q", lines[height-1])
+	}
+
+	icon := strings.Index(lines[row], "✓")
+	if icon < 0 {
+		t.Fatalf("the toast lost its icon: %q", lines[row])
+	}
+	if column := lipgloss.Width(lines[row][:icon]); column <= width/2 {
+		t.Errorf("toast starts at column %d, want the right half of %d", column, width)
+	}
+}
+
+func TestSplitterIsOneCellWide(t *testing.T) {
+	h := newHarness(t, hosts()...)
+	h.model = applyCmd(t, h.model, h.model.Init())
+
+	width, _ := h.model.canvas()
+	listW := h.model.listWidthNow(width)
+	rect := h.model.splitterRect
+	if rect.Dx() != 1 || rect.Min.X != listW {
+		t.Fatalf("splitter = %v, want one cell at x=%d", rect, listW)
+	}
+
+	h.model = run(t, h.model, tea.MouseClickMsg{X: rect.Min.X, Y: rect.Min.Y + 2})
+	if !h.model.dragging {
+		t.Fatal("a click on the divider should start the drag")
+	}
+
+	target := rect.Min.X + 4
+	h.model = run(t, h.model, tea.MouseMotionMsg{X: target, Y: rect.Min.Y + 2})
+	if h.model.listWidth != target {
+		t.Errorf("listWidth = %d after the drag, want %d", h.model.listWidth, target)
+	}
+}
+
+func TestStatusBarSummarisesTheState(t *testing.T) {
+	h := newHarness(t, hosts()...)
+	h.model = applyCmd(t, h.model, h.model.Init())
+
+	lines := strings.Split(h.model.View().Content, "\n")
+	row := lines[len(lines)-1]
+	for _, want := range []string{"tui-ssh", "config:", "tab: Hosts", "foco: lista", "3 hosts", " ayuda", " salir"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("status bar = %q, want %q", row, want)
+		}
+	}
+}
+
 func TestNarrowTerminalFallsBackToSingleColumn(t *testing.T) {
 	h := newHarness(t, hosts()...)
 	h.model, _ = update(t, h.model, tea.WindowSizeMsg{Width: 50, Height: 20})
@@ -551,6 +701,12 @@ func TestNarrowTerminalFallsBackToSingleColumn(t *testing.T) {
 	}
 	if got := h.model.listWidthNow(50); got != 0 {
 		t.Errorf("listWidthNow = %d, want 0 under the split threshold", got)
+	}
+
+	// The hidden list owns no hitbox: a click in the body still focuses the detail.
+	h.model = run(t, h.model, tea.MouseClickMsg{X: 10, Y: 6})
+	if h.model.Focus() != FocusDetail {
+		t.Errorf("Focus = %v, want the detail of the single column", h.model.Focus())
 	}
 }
 

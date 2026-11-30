@@ -176,6 +176,60 @@ func TestTruncatedSourceIsFlagged(t *testing.T) {
 	}
 }
 
+// TestViewDrawsThePanelChrome pins the header band and the footer of the tab: the
+// CONFIG identity and the size, the sections of the body and the keys.
+func TestViewDrawsThePanelChrome(t *testing.T) {
+	service := &fakes.SSHConfig{
+		ReportValue: domain.ConfigReport{
+			Main:  "/home/u/.ssh/config",
+			Hosts: 2,
+			Files: []domain.ConfigFile{
+				{Path: "/home/u/.ssh/config", Lines: 12},
+				{Path: "/home/u/.ssh/conf.d/a.conf", Lines: 4, Included: true},
+			},
+			Warnings: []string{"include circular detectado"},
+		},
+		SourceValue: domain.ConfigSource{
+			Path:       "/home/u/.ssh/config",
+			Lines:      []string{"Host web"},
+			TotalLines: 12,
+		},
+	}
+
+	m := newView(service)
+	m = apply(t, m, m.Init())
+
+	lines := strings.Split(m.View(), "\n")
+	if !strings.Contains(lines[0], "CONFIG") {
+		t.Errorf("header = %q, want CONFIG", lines[0])
+	}
+	if !strings.Contains(lines[0], "12 líneas") {
+		t.Errorf("header = %q, want the size on the right", lines[0])
+	}
+	if !strings.Contains(lines[1], "2 hosts") || !strings.Contains(lines[1], "2 archivos") {
+		t.Errorf("summary row = %q", lines[1])
+	}
+
+	footer := lines[len(lines)-1]
+	for _, want := range []string{"subir", "bajar", "recargar", "$EDITOR"} {
+		if !strings.Contains(footer, want) {
+			t.Errorf("footer = %q, want %q", footer, want)
+		}
+	}
+
+	view := m.View()
+	for _, want := range []string{"ARCHIVOS", "AVISOS", "CONTENIDO"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("body lost the section %q:\n%s", want, view)
+		}
+	}
+	for _, corner := range []string{"╭", "╮", "╰", "╯"} {
+		if strings.Contains(view, corner) {
+			t.Errorf("the panel is framed with %q:\n%s", corner, view)
+		}
+	}
+}
+
 func TestNilServiceIsSafe(t *testing.T) {
 	m := New(nil, keymap.Default())
 	m.SetBounds(80, 20)
