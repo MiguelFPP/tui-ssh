@@ -29,7 +29,7 @@ import (
 // version and commit are overridden at build time with
 // -ldflags "-X main.version=... -X main.commit=...".
 var (
-	version = "0.1.0"
+	version = "0.2.0"
 	commit  = "dev"
 )
 
@@ -137,6 +137,7 @@ func run() error {
 		Tunnels: tunnelSvc,
 		Editor:  editorSvc,
 		Keys:    keys,
+		Version: buildLabel(),
 	}
 	if cfg.SavePath != "" {
 		// Without a resolved config path there is nowhere to persist the layout.
@@ -172,6 +173,16 @@ func runtimeDir(cfg config.Config) string {
 	}
 
 	return ""
+}
+
+// buildLabel is the bare version shown at the right of the title bar. The title
+// already names the program, so the label never repeats "tui-ssh".
+func buildLabel() string {
+	if commit == "" || commit == "dev" {
+		return version
+	}
+
+	return fmt.Sprintf("%s (%s)", version, commit)
 }
 
 // versionLine prints tui-ssh <version> and appends the commit when one was

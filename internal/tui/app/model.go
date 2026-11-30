@@ -2,6 +2,7 @@
 package app
 
 import (
+	"fmt"
 	"image"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ const (
 	minWidth  = 40
 	minHeight = 10
 
+	// headerRows is the title bar plus the tab bar; footerRows is the status bar.
 	headerRows = 2
 	footerRows = 1
 
@@ -35,6 +37,10 @@ const (
 
 	// listStep is the cells one keyboard resize moves the shared border.
 	listStep = 2
+
+	// tabPad is the space on each side of a top label; tabGap separates two labels.
+	tabPad = 1
+	tabGap = 2
 
 	toastTTL = 3 * time.Second
 
@@ -53,15 +59,25 @@ const (
 	tabCount = 3
 )
 
-// tabLabels are the rendered labels, shared by the tab row and its hit-testing.
-var tabLabels = [tabCount]string{HostsTab: " Hosts ", TunnelsTab: " Túneles ", ConfigTab: " Config "}
+// tabNames are the section names; the tab row prefixes them with their number.
+var tabNames = [tabCount]string{HostsTab: "Hosts", TunnelsTab: "Túneles", ConfigTab: "Config"}
+
+// tabLabel is the label of a top tab: its number and its section name. The tab
+// row and its hit-testing measure this same text.
+func tabLabel(tab Tab) string {
+	if tab >= tabCount {
+		tab = HostsTab
+	}
+
+	return fmt.Sprintf("%d %s", int(tab)+1, tabNames[tab])
+}
 
 func (t Tab) String() string {
 	if t >= tabCount {
-		return strings.TrimSpace(tabLabels[HostsTab])
+		return tabNames[HostsTab]
 	}
 
-	return strings.TrimSpace(tabLabels[t])
+	return tabNames[t]
 }
 
 // Focus is the panel that receives the keyboard of the active tab.
@@ -85,6 +101,9 @@ type Deps struct {
 	Tunnels ports.TunnelService
 	Editor  ports.ConfigEditorService
 	Keys    keymap.Registry
+
+	// Version is the build label shown at the right of the title bar; empty hides it.
+	Version string
 
 	// SaveLayout persists the list layout; nil means it is not persisted.
 	SaveLayout func(width int, collapsed bool) error
@@ -117,10 +136,12 @@ type Model struct {
 	tab   Tab
 	focus Focus
 
-	width  int
-	height int
+	width   int
+	height  int
+	version string
 
 	tabRects     [tabCount]image.Rectangle
+	controls     []tabControl
 	listRect     image.Rectangle
 	detailRect   image.Rectangle
 	panelRect    image.Rectangle
@@ -191,6 +212,7 @@ func New(deps Deps) Model {
 		tab:           HostsTab,
 		width:         defaultWidth,
 		height:        defaultHeight,
+		version:       deps.Version,
 		listWidth:     deps.Config.ListWidth,
 		listCollapsed: deps.Config.ListCollapsed,
 		detailSingle:  configSingle,

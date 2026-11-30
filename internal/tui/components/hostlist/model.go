@@ -112,7 +112,7 @@ func (m *Model) SetBounds(x, y, width, height int) {
 	m.width, m.height = max(width, 0), max(height, 0)
 	m.bounds = image.Rect(x, y, x+m.width, y+m.height)
 
-	m.filter.SetWidth(max(m.width-len("/ "), 1))
+	m.filter.SetWidth(max(m.width-common.CellWidth(m.filter.Prompt), 1))
 
 	m.markRows()
 }
@@ -323,83 +323,185 @@ func (m Model) RowAt(x, y int) (domain.Host, bool) {
 	return domain.Host{}, false
 }
 
-// View renders the filter row, the column header, the visible rows and the count.
+// View renders the header, the always-visible filter row, the visible rows and the
+// footer.
 func (m Model) View() string {
-	lines := make([]string, 0, m.height)
-	lines = append(lines, m.filterRow())
-
-	header := "host"
-	if m.tagFilter != "" {
-		header = "#" + m.tagFilter
-	}
-	lines = append(lines, styles.Header.Render(common.Pad(header, m.width)))
-
+	body := make([]string, 0, m.bodyHeight())
 	if len(m.rows) == 0 {
-		lines = append(lines, styles.Placeholder.Render(common.Pad(m.emptyText(), m.width)))
+		body = append(body, styles.Placeholder.Render(common.Pad(m.emptyText(), m.width)))
 	} else {
 		for index, row := range common.Window(m.rows, m.offset, m.bodyHeight()) {
-			lines = append(lines, m.rowLine(row, m.offset+index == m.cursor))
+			body = append(body, m.rowLine(row, m.offset+index == m.cursor))
 		}
 	}
 
-	lines = lines[:min(len(lines), m.height-1)]
-	lines = append(lines, styles.MetaPlain.Render(common.Pad(m.countText(), m.width)))
+	lines := make([]string, 0, m.height)
+	lines = append(lines, m.headerRow(), m.filterRow())
+	lines = append(lines, common.PadLines(body, m.bodyHeight())...)
+	lines = append(lines, m.footerRow())
 
 	return strings.Join(lines, "\n")
 }
 
-// filterRow renders the input or the active filter summary.
+// headerRow is the fixed band of the panel: the identity on the left and the
+// active filter or the count on the right.
+func (m Model) headerRow() string {
+	return common.PanelHeader(
+		styles.SectionTitle.Render("HOSTS"),
+		styles.HeaderMeta.Render(m.headerMeta()),
+		m.width,
+	)
+}
+
+// headerMeta is the right block of the header: the tag in force, the filtered
+// count or the plain count of the catalog.
+func (m Model) headerMeta() string {
+	if m.tagFilter != "" {
+		return "#" + m.tagFilter
+	}
+
+	visible, total := m.Count(), len(m.hosts)
+	if visible != total {
+		return itoa(visible) + "/" + itoa(total) + " hosts"
+	}
+
+	return plural(total, "host", "hosts")
+}
+
+// metaFits reports whether the header can show the metadata beside the identity.
+func (m Model) metaFits() bool {
+	left := common.CellWidth(styles.SectionTitle.Render("HOSTS"))
+	right := common.CellWidth(styles.HeaderMeta.Render(m.headerMeta()))
+
+	return left+right <= m.width
+}
+
+// filterRow renders the input while it owns the keyboard, the active filter or the
+// hint that opens it.
 func (m Model) filterRow() string {
 	if m.filtering {
 		return common.Clip(m.filter.View(), m.width)
 	}
 
-	summary := m.Filter()
-	if summary == "" {
-		summary = m.keys.Label(keymap.ActionHostFilter) + " filtrar"
-	} else {
-		summary = "/ " + summary
+	if value := m.Filter(); value != "" {
+		return common.Pad(
+			styles.HelpKey.Render("/")+styles.FooterMeta.Render(" "+value), m.width)
 	}
 
-	return styles.MetaPlain.Render(common.Pad(summary, m.width))
+	hint := m.keys.Label(keymap.ActionHostFilter)
+	row := styles.HelpKey.Render(hint) +
+		styles.FooterMeta.Render(" filtrar por alias, etiqueta o hostname")
+
+	return common.Pad(row, m.width)
 }
 
-// rowLine renders one row, with the cursor token when it is selected.
+// footerRow lists the keys of the panel and falls back to the count when the
+// header had no room for it.
+func (m Model) footerRow() string {
+	pairs := make([][2]string, 0, 6)
+	pairs = append(pairs,
+		[2]string{m.keys.Label(keymap.ActionHostConnect), "abre"},
+		[2]string{m.keys.Label(keymap.ActionHostTunnel), "túnel"},
+		[2]string{m.keys.Label(keymap.ActionHostTags), "etiquetas"},
+		[2]string{m.keys.Label(keymap.ActionHostForward), "forward"},
+		[2]string{m.keys.Label(keymap.ActionHostRefresh), "recarga"},
+	)
+
+	if !m.metaFits() {
+		pairs = append(pairs, [2]string{"", m.countText()})
+	}
+
+	return common.Pad(common.PanelFooter(pairs, m.width), m.width)
+}
+
+// rowLine renders one row. The selected one is plain text on the selection
+// surface; the rest keep the semantic styles of their pieces.
 func (m Model) rowLine(row Row, selected bool) string {
-	line := m.renderRow(row, m.width)
+	if row.Kind == RowTagHeader {
+		return m.tagHeaderLine(row.Tag)
+	}
 	if selected {
-		return styles.CursorPlain.Render(line)
+		return common.SelectedRow(m.hostRowText(row.Host, " ", max(m.width-2, 0)), m.width)
 	}
 
-	return line
+	return m.hostRowLine(row.Host)
 }
 
-// renderRow builds the plain text of one row before the cursor token is applied.
-func (m Model) renderRow(row Row, width int) string {
-	switch row.Kind {
-	case RowTagHeader:
-		label := "── " + row.Tag + " ──"
+// tagHeaderLine names one tag group without taking part in the selection.
+func (m Model) tagHeaderLine(tag string) string {
+	label := styles.Dir.Render("▸ ") +
+		styles.SubTab.Render(common.Truncate("#"+tag, max(m.width-2, 0)))
 
-		return common.Pad(styles.TagPlain.Render(common.Truncate(label, width)), width)
+	return common.Pad(label, m.width)
+}
+
+// hostRowLine renders an unselected host row: the alias plain, the tags on the tag
+// token and the declared-forwards badge muted at the right edge.
+func (m Model) hostRowLine(host domain.Host) string {
+	if m.width <= 0 {
+		return ""
 	}
 
-	host := row.Host
 	badge := hostBadges(host)
+	room := m.width
+	if badge != "" {
+		room = max(m.width-common.CellWidth(badge)-1, 0)
+	}
 
-	name := rowIndent + host.Label()
-	if m.tagFilter == "" && len(host.Tags) > 0 {
-		name += "  " + strings.Join(host.Tags, " ")
+	row := common.Clip(rowIndent+host.Label(), room)
+	used := common.CellWidth(row)
+
+	if tags := m.hostTags(host); tags != "" && used < room {
+		styled := styles.TagPlain.Render(common.Clip(tags, room-used))
+		row += styled
+		used += common.CellWidth(styled)
 	}
 
 	if badge == "" {
-		return common.Pad(common.Truncate(name, width), width)
+		return common.Pad(row, m.width)
+	}
+	if room == 0 {
+		return common.Pad(common.Clip(badge, m.width), m.width)
 	}
 
-	// The badge is right-aligned so the aliases stay column-aligned.
-	room := max(width-len([]rune(badge))-1, 1)
-	left := common.PadRight(common.Truncate(name, room), room)
+	row += strings.Repeat(" ", max(room-used, 0)) + " " + styles.MetaPlain.Render(badge)
 
-	return styles.MetaPlain.Render(left + " " + badge)
+	return common.Pad(row, m.width)
+}
+
+// hostRowText is the plain layout of one host row, filled to width cells. The
+// indent is a parameter because the selected row already spends a cell on the
+// marker and another one on the space that follows it.
+func (m Model) hostRowText(host domain.Host, indent string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+
+	badge := hostBadges(host)
+	room := width
+	if badge != "" {
+		room = max(width-common.CellWidth(badge)-1, 0)
+	}
+
+	line := common.Pad(common.Truncate(indent+host.Label()+m.hostTags(host), room), room)
+	if badge == "" {
+		return line
+	}
+	if room == 0 {
+		return common.Pad(common.Truncate(badge, width), width)
+	}
+
+	return line + " " + badge
+}
+
+// hostTags is the inline chip block of a host, hidden while a tag filter is active
+// because every visible row would repeat it.
+func (m Model) hostTags(host domain.Host) string {
+	if m.tagFilter != "" || len(host.Tags) == 0 {
+		return ""
+	}
+
+	return "  " + strings.Join(host.Tags, " ")
 }
 
 // bodyHeight is the number of rows the list can show.

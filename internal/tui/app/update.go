@@ -522,7 +522,7 @@ func (m *Model) handleMotion(msg tea.MouseMotionMsg) tea.Cmd {
 	}
 
 	width, _ := m.canvas()
-	next := common.Clamp(msg.X+1, minList, max(width-minDetailBox, minList))
+	next := common.Clamp(msg.X, minList, max(width-minDetailBox, minList))
 	if next == splitWidth(width, m.listWidth) {
 		return nil
 	}

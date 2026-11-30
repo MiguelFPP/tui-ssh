@@ -99,22 +99,24 @@ func (p Prompt) View(width int) []string {
 		return nil
 	}
 
-	lines := []string{styles.HelpTitle.Render(Truncate(p.Title, width))}
+	lines := []string{styles.ModalTitle.Render(Truncate(p.Title, width))}
 	if p.Label != "" {
-		lines = append(lines, styles.MetaPlain.Render(Truncate(p.Label, width)))
+		lines = append(lines, styles.ModalHint.Render(Truncate(p.Label, width)))
 	}
 
-	lines = append(lines, Truncate(p.Input.View(), width))
+	lines = append(lines, Clip(p.Input.View(), width))
 
 	switch {
 	case p.Err != "":
-		lines = append(lines, styles.FailPlain.Render(Truncate(p.Err, width)))
+		lines = append(lines, styles.ModalFail.Render(Truncate(p.Err, width)))
 	case p.Hint != "":
-		lines = append(lines, styles.MetaPlain.Render(Truncate(p.Hint, width)))
+		lines = append(lines, styles.ModalHint.Render(Truncate(p.Hint, width)))
 	}
 
-	lines = append(lines, styles.MetaPlain.Render(Truncate(p.keys.Label(p.saveAction())+": guardar · "+
-		p.keys.Label(p.cancelAction())+": cancelar", width)))
+	lines = append(lines, ModalFooter([][2]string{
+		{p.keys.Label(p.saveAction()), "guardar"},
+		{p.keys.Label(p.cancelAction()), "cancelar"},
+	}, width))
 
 	return lines
 }
@@ -210,9 +212,9 @@ func (c Confirm) View(width int) []string {
 		return nil
 	}
 
-	lines := []string{styles.HelpTitle.Render(Truncate(c.Question, width))}
+	lines := []string{styles.ModalTitle.Render(Truncate(c.Question, width))}
 	if c.Detail != "" {
-		lines = append(lines, styles.MetaPlain.Render(Truncate(c.Detail, width)))
+		lines = append(lines, styles.ModalHint.Render(Truncate(c.Detail, width)))
 	}
 
 	yes, no := keymap.ActionHostConfirmYes, keymap.ActionHostConfirmNo
@@ -220,8 +222,10 @@ func (c Confirm) View(width int) []string {
 		yes, no = keymap.ActionTunnelConfirmYes, keymap.ActionTunnelConfirmNo
 	}
 
-	lines = append(lines, styles.MetaPlain.Render(Truncate(
-		c.keys.Label(yes)+": confirmar · "+c.keys.Label(no)+": cancelar", width)))
+	lines = append(lines, ModalFooter([][2]string{
+		{c.keys.Label(yes), "confirmar"},
+		{c.keys.Label(no), "cancelar"},
+	}, width))
 
 	return lines
 }

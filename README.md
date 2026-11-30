@@ -5,7 +5,7 @@ lista los hosts configurados, los filtra por etiquetas, abre sesiones SSH y leva
 port-forwarding en segundo plano mostrando cuáles están activos. Funciona con
 teclado y ratón.
 
-Estado actual: **v0.1.1**. La TUI lista hosts reales, resuelve su configuración
+Estado actual: **v0.2.0**. La TUI lista hosts reales, resuelve su configuración
 efectiva con `ssh -G`, abre sesiones interactivas y gestiona túneles locales,
 remotos y dinámicos con re-adopción al reabrir.
 
@@ -31,6 +31,9 @@ remotos y dinámicos con re-adopción al reabrir.
   warnings del parser y el texto crudo numerado; `E` lo abre en `$EDITOR`.
 - **Temas y atajos configurables:** cuatro temas y overrides de teclado mediante un
   `config.json` en XDG; `--list-themes` y `--list-keys` muestran los catálogos.
+- **Interfaz Tokyo Night:** chrome de tres filas (título, pestañas numeradas y
+  status bar), paneles sin cajas con cabecera y footer fijos, selección de fila
+  completa y toast flotante.
 - **Multiplataforma y bajo consumo:** binarios estáticos (`CGO_ENABLED=0`) para
   linux/darwin/windows en amd64 y arm64.
 
@@ -136,12 +139,12 @@ cd tui-ssh
 go build -trimpath -o tui-ssh ./cmd/tui-ssh
 ```
 
-Con `go build` sin ldflags el binario funciona pero `--version` informa `0.1.0`
+Con `go build` sin ldflags el binario funciona pero `--version` informa `0.2.0`
 sin commit. Para inyectar la versión igual que GoReleaser:
 
 ```bash
 go build -trimpath \
-  -ldflags "-s -w -X main.version=0.1.0 -X main.commit=$(git rev-parse --short HEAD)" \
+  -ldflags "-s -w -X main.version=0.2.0 -X main.commit=$(git rev-parse --short HEAD)" \
   -o tui-ssh ./cmd/tui-ssh
 ```
 
@@ -362,7 +365,7 @@ Architecture (MVU)** para la TUI; `main` es el único composition root.
 
 | Flag | Default | Descripción |
 | --- | --- | --- |
-| `--version` | — | Imprime `tui-ssh 0.1.0` y sale con código 0 |
+| `--version` | — | Imprime `tui-ssh 0.2.0` y sale con código 0 |
 | `--ssh-config FILE` | `~/.ssh/config` | Archivo de configuración de OpenSSH |
 | `--ssh CMD` | `ssh` | Binario de ssh (o `$SSH`) |
 | `--editor CMD` | `$EDITOR` o `vim` | Editor con el que se abre el config |

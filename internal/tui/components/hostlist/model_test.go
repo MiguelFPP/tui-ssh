@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/MiguelFPP/tui-ssh/internal/domain"
 	"github.com/MiguelFPP/tui-ssh/internal/tui/keymap"
@@ -175,14 +176,67 @@ func TestViewRendersHeaderAndCount(t *testing.T) {
 	m := newList(host("web", "prod"), host("db", "prod"))
 	view := m.View()
 
-	if !strings.Contains(view, "host") {
-		t.Errorf("View does not render the column header:\n%s", view)
+	if !strings.Contains(view, "HOSTS") {
+		t.Errorf("View does not render the panel header:\n%s", view)
 	}
 	if !strings.Contains(view, "web") || !strings.Contains(view, "db") {
 		t.Errorf("View does not render the hosts:\n%s", view)
 	}
 	if !strings.Contains(view, "2 hosts") {
 		t.Errorf("View does not render the count:\n%s", view)
+	}
+}
+
+// TestViewDrawsThePanelChrome pins the fixed header and footer of the redesign:
+// the panel opens with HOSTS, keeps the filter hint on its own row and closes
+// with the keys of the list.
+func TestViewDrawsThePanelChrome(t *testing.T) {
+	m := New(keymap.Default())
+	m.SetBounds(0, 0, 60, 12)
+	m.SetHosts([]domain.Host{host("web", "prod"), host("db", "prod")})
+
+	lines := strings.Split(m.View(), "\n")
+	if !strings.Contains(lines[0], "HOSTS") {
+		t.Errorf("header = %q, want HOSTS", lines[0])
+	}
+	if !strings.Contains(lines[0], "2 hosts") {
+		t.Errorf("header = %q, want the count on the right", lines[0])
+	}
+	if !strings.Contains(lines[1], "filtrar por alias") {
+		t.Errorf("filter row = %q, want the always-visible hint", lines[1])
+	}
+
+	footer := lines[len(lines)-1]
+	for _, want := range []string{"enter", "abre", "túnel", "etiquetas", "forward", "recarga"} {
+		if !strings.Contains(footer, want) {
+			t.Errorf("footer = %q, want %q", footer, want)
+		}
+	}
+}
+
+// TestSelectedRowPaintsTheFullWidth checks the selection contract of the panel:
+// the marker owns the first cell and the row fills the list.
+func TestSelectedRowPaintsTheFullWidth(t *testing.T) {
+	m := newList(host("web", "prod"), host("db"))
+
+	lines := strings.Split(m.View(), "\n")
+	row := lines[2] // header, filter, first host
+
+	if width := lipgloss.Width(row); width != 40 {
+		t.Errorf("selected row width = %d, want 40", width)
+	}
+	if !strings.Contains(row, "▏") {
+		t.Errorf("selected row lacks the marker: %q", row)
+	}
+	if !strings.Contains(row, "web") {
+		t.Errorf("selected row lacks its host: %q", row)
+	}
+
+	view := m.View()
+	for _, corner := range []string{"╭", "╮", "╰", "╯"} {
+		if strings.Contains(view, corner) {
+			t.Errorf("the panel is framed with %q:\n%s", corner, view)
+		}
 	}
 }
 

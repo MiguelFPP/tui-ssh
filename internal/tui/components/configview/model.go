@@ -75,7 +75,12 @@ func New(config ports.SSHConfigService, keys keymap.Registry) Model {
 func (m *Model) SetBounds(width, height int) {
 	m.width, m.height = max(width, 0), max(height, 0)
 	m.viewport.SetWidth(max(m.width, 1))
-	m.viewport.SetHeight(max(m.height-headerRows-footerRows, 1))
+	m.viewport.SetHeight(m.bodyHeight())
+}
+
+// bodyHeight is the number of rows the viewport can show.
+func (m Model) bodyHeight() int {
+	return max(m.height-headerRows-footerRows, 1)
 }
 
 // Loading reports whether a read is still in flight.
@@ -187,30 +192,48 @@ func (m Model) Path() string {
 	return m.report.Main
 }
 
-// View composes the summary header, the text and the footer.
+// View composes the header band, the body and the footer.
 func (m Model) View() string {
 	lines := make([]string, 0, m.height)
-	lines = append(lines, styles.TitlePlain.Render(common.Truncate(m.titleText(), m.width)))
-	lines = append(lines, styles.Header.Render(common.Truncate(m.subtitleText(), m.width)))
+	lines = append(lines, m.headerRow())
+	lines = append(lines, styles.SubBar.Render(common.Pad(m.subtitleText(), m.width)))
 
 	switch {
 	case m.err != nil && len(m.source.Lines) == 0:
-		lines = append(lines, styles.FailPlain.Render(common.Truncate("error: "+m.err.Error(), m.width)))
+		body := []string{styles.FailPlain.Render(common.Truncate("error: "+m.err.Error(), m.width))}
+		lines = append(lines, common.PadLines(body, m.bodyHeight())...)
 	case m.loading && len(m.source.Lines) == 0:
-		lines = append(lines, styles.MetaPlain.Render("cargando…"))
+		body := []string{styles.MetaPlain.Render("cargando…")}
+		lines = append(lines, common.PadLines(body, m.bodyHeight())...)
 	default:
 		lines = append(lines, m.viewport.View())
 	}
 
-	lines = append(lines, styles.MetaPlain.Render(common.Truncate(m.footerText(), m.width)))
+	lines = append(lines, common.Pad(common.PanelFooter(m.footerPairs(), m.width), m.width))
 
 	return strings.Join(lines, "\n")
 }
 
-// titleText names the file and its size.
-func (m Model) titleText() string {
-	parts := []string{"config", orDash(m.Path())}
+// headerRow is the fixed band of the panel: the identity and the path on the left
+// and the size of the text on the right.
+func (m Model) headerRow() string {
+	left := styles.SectionTitle.Render("CONFIG")
+	meta := styles.HeaderMeta.Render(m.headerMeta())
 
+	room := max(m.width-common.CellWidth(left)-common.CellWidth(meta)-1, 0)
+	if room > 0 {
+		if path := common.Truncate(orDash(m.Path()), room); path != "" {
+			left += styles.SubBar.Render(" " + path)
+		}
+	}
+
+	return common.PanelHeader(left, meta, m.width)
+}
+
+// headerMeta is the right block of the header: the size of the file and whether
+// the view holds only a prefix of it.
+func (m Model) headerMeta() string {
+	parts := make([]string, 0, 2)
 	if m.source.TotalLines > 0 {
 		parts = append(parts, fmt.Sprintf("%d líneas", m.source.TotalLines))
 	}
@@ -232,13 +255,14 @@ func (m Model) subtitleText() string {
 	return strings.Join(parts, common.ColumnSeparator)
 }
 
-// footerText lists the keys of the tab.
-func (m Model) footerText() string {
-	return strings.Join([]string{
-		m.keys.Label(keymap.ActionConfigUp) + "/" + m.keys.Label(keymap.ActionConfigDown) + ": mover",
-		m.keys.Label(keymap.ActionConfigRefresh) + ": recargar",
-		m.keys.Label(keymap.ActionConfigEdit) + ": abrir en $EDITOR",
-	}, common.ColumnSeparator)
+// footerPairs lists the keys of the tab.
+func (m Model) footerPairs() [][2]string {
+	return [][2]string{
+		{m.keys.Label(keymap.ActionConfigUp), "subir"},
+		{m.keys.Label(keymap.ActionConfigDown), "bajar"},
+		{m.keys.Label(keymap.ActionConfigRefresh), "recargar"},
+		{m.keys.Label(keymap.ActionConfigEdit), "abrir en $EDITOR"},
+	}
 }
 
 // bodyText builds the content of the viewport: the file list, the warnings and the
@@ -247,7 +271,7 @@ func (m Model) bodyText() string {
 	lines := make([]string, 0, len(m.source.Lines)+16)
 
 	if len(m.report.Files) > 0 {
-		lines = append(lines, styles.Header.Render("archivos"))
+		lines = append(lines, styles.SubTab.Render("ARCHIVOS"))
 		for _, file := range m.report.Files {
 			marker := "  "
 			if file.Included {
@@ -256,7 +280,7 @@ func (m Model) bodyText() string {
 
 			entry := marker + file.Path
 			if file.Err != "" {
-				entry += "  (" + file.Err + ")"
+				entry += "  " + styles.FailPlain.Render("("+file.Err+")")
 			} else {
 				entry += fmt.Sprintf("  %d líneas", file.Lines)
 			}
@@ -267,14 +291,14 @@ func (m Model) bodyText() string {
 	}
 
 	if len(m.report.Warnings) > 0 {
-		lines = append(lines, styles.WarnPlain.Render("avisos"))
+		lines = append(lines, styles.SubTab.Render("AVISOS"))
 		for _, warning := range m.report.Warnings {
 			lines = append(lines, styles.WarnPlain.Render("  · "+warning))
 		}
 		lines = append(lines, "")
 	}
 
-	lines = append(lines, styles.Header.Render("contenido"))
+	lines = append(lines, styles.SubTab.Render("CONTENIDO"))
 
 	for index, line := range m.source.Lines {
 		lines = append(lines, styles.Gutter.Render(fmt.Sprintf("%*d ", gutterWidth-1, index+1))+line)
