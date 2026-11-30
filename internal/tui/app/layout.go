@@ -8,76 +8,92 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/MiguelFPP/tui-ssh/internal/domain"
 	"github.com/MiguelFPP/tui-ssh/internal/tui/common"
 	"github.com/MiguelFPP/tui-ssh/internal/tui/keymap"
 	"github.com/MiguelFPP/tui-ssh/internal/tui/styles"
 )
 
-// toastPrefix marks the statusbar toast, distinct from the panel error lines.
-const toastPrefix = "aviso: "
+const (
+	// toastPrefix marks the toast shown over the layout, distinct from the panel
+	// error lines. The display drops it; the field keeps it for the tests.
+	toastPrefix = "aviso: "
 
-// tabSeparator joins the top labels; the mouse hit-testing relies on its width.
-const tabSeparator = "│"
+	// splitDivider is the single cell that separates the list from the detail.
+	splitDivider = "│"
 
-// overlayBoxChrome is the cells the shared overlay box spends: a frame plus the
-// padding on both sides. Long lines are clipped to what is left of the canvas.
-const overlayBoxChrome = 6
+	// overlayBoxChrome is the cells the shared overlay box spends: a frame plus the
+	// padding on both sides. Long lines are clipped to what is left of the canvas.
+	overlayBoxChrome = 6
+
+	// toastChrome is the cells the toast spends besides its text: the frame, the
+	// padding and the icon.
+	toastChrome = 6
+
+	// statusGap is the minimum space between the summary and the hints of the bar.
+	statusGap = 2
+)
+
+// tabControl is one right-aligned control of the tab row: the list button of the
+// Hosts tab and the help hints. The rectangle is the hitbox the render follows.
+type tabControl struct {
+	label      string
+	listButton bool
+	rect       image.Rectangle
+}
 
 // resize recomputes the canvas and the panel rectangles; the root owns hit-testing.
+// The body has no frame, so every rectangle is the real area of its panel.
 func (m *Model) resize() {
 	width, height := m.canvas()
 	body := bodyHeight(height)
-	listW := m.listWidthNow(width)
-	detailW := max(width-listW, 0)
+	listW, detailW := m.panelWidths(width)
 
-	// The frames are chrome: every rectangle is the inner area of its box, one cell inside.
-	listInner := image.Rectangle{}
-	if listW > 0 {
-		listInner = innerRect(0, headerRows, listW, body)
-	}
 	// The hidden list keeps the geometry of its visible form: its cursor must not be clamped.
-	listArea := listInner
-	if listW == 0 {
-		listArea = innerRect(0, headerRows, splitWidth(width, m.listWidth), body)
+	listArea := image.Rect(0, headerRows, splitWidth(width, m.listWidth), headerRows+body)
+	listRect := image.Rectangle{}
+	if listW > 0 {
+		listArea = image.Rect(0, headerRows, listW, headerRows+body)
+		listRect = listArea
 	}
-	detailInner := innerRect(listW, headerRows, detailW, body)
-	panelInner := innerRect(0, headerRows, width, body)
+
+	detailX := listW
+	if listW > 0 {
+		detailX = listW + 1 // the divider owns the cell between the two panels
+	}
+	detailArea := image.Rect(detailX, headerRows, detailX+detailW, headerRows+body)
+	panelArea := image.Rect(0, headerRows, width, headerRows+body)
 
 	m.list.SetBounds(listArea.Min.X, listArea.Min.Y, listArea.Dx(), listArea.Dy())
-	m.detail.SetBounds(detailInner.Dx(), detailInner.Dy())
-	m.tunnels.SetBounds(panelInner.Min.X, panelInner.Min.Y, panelInner.Dx(), panelInner.Dy())
-	m.config.SetBounds(panelInner.Dx(), panelInner.Dy())
+	m.detail.SetBounds(detailArea.Dx(), detailArea.Dy())
+	m.tunnels.SetBounds(panelArea.Min.X, panelArea.Min.Y, panelArea.Dx(), panelArea.Dy())
+	m.config.SetBounds(panelArea.Dx(), panelArea.Dy())
 
-	m.listRect, m.detailRect = listInner, detailInner
-	m.panelRect = panelInner
+	m.listRect, m.detailRect = listRect, detailArea
+	m.panelRect = panelArea
 	m.splitterRect = m.splitterBounds(listW, body)
-	m.collapseRect = m.collapseBounds(width)
 	m.markTabs(width)
 }
 
-// splitterBounds is the two shared border cells of the list and the detail, or an
-// empty rectangle.
+// panelWidths returns the list and detail widths of the Hosts body: the list keeps
+// its budget, the divider spends one cell and the detail takes the rest.
+func (m Model) panelWidths(width int) (int, int) {
+	listW := m.listWidthNow(width)
+	if listW == 0 {
+		return 0, max(width, 0)
+	}
+
+	return listW, max(width-listW-1, 0)
+}
+
+// splitterBounds is the cell of the vertical divider between the list and the
+// detail, or an empty rectangle while they are not split.
 func (m Model) splitterBounds(listW, body int) image.Rectangle {
 	if !m.canSplit() {
 		return image.Rectangle{}
 	}
 
-	return image.Rect(listW-1, headerRows, listW+1, headerRows+body)
-}
-
-// collapseBounds is the right-aligned list button of the tab row, or empty when it
-// does not fit.
-func (m Model) collapseBounds(width int) image.Rectangle {
-	if m.tab != HostsTab {
-		return image.Rectangle{}
-	}
-
-	size := lipgloss.Width(m.collapseLabel())
-	if start := width - size; start >= m.tabLabelsWidth() {
-		return image.Rect(start, headerRows-1, start+size, headerRows)
-	}
-
-	return image.Rectangle{}
+	return image.Rect(listW, headerRows, listW+1, headerRows+body)
 }
 
 // collapseLabel is the list button: it points left while the list is shown and
@@ -90,41 +106,78 @@ func (m Model) collapseLabel() string {
 	return "[<]"
 }
 
-// tabLabelsWidth is the rendered width of the tab labels and their separators.
-func (m Model) tabLabelsWidth() int {
-	total := 0
+// markTabs stores the rectangle of every top tab and of the right-aligned controls,
+// all on the row between the title and the body.
+func (m *Model) markTabs(width int) {
+	m.tabRects = [tabCount]image.Rectangle{}
+	m.controls = m.controls[:0]
+	m.collapseRect = image.Rectangle{}
+
+	row := headerRows - 1
+	column := 0
 	for tab := Tab(0); tab < tabCount; tab++ {
-		total += lipgloss.Width(tabLabels[tab])
-		if tab > 0 {
-			total += lipgloss.Width(tabSeparator)
+		size := tabPad*2 + lipgloss.Width(tabLabel(tab))
+		if column+size > width {
+			break // the labels a narrow row cannot show are not clickable
 		}
+
+		m.tabRects[tab] = image.Rect(column, row, column+size, row+1)
+		column += size + tabGap
+	}
+
+	labelsEnd := column
+	if labelsEnd > 0 {
+		labelsEnd -= tabGap // the last label spends no gap after it
+	}
+
+	m.markControls(width, row, labelsEnd)
+}
+
+// markControls stores the right-aligned controls of the tab row: the list button
+// and the two hints, dropped while they do not fit beside the labels.
+func (m *Model) markControls(width, row, labelsEnd int) {
+	controls := make([]tabControl, 0, 3)
+	if m.showListButton(width) {
+		controls = append(controls, tabControl{label: m.collapseLabel(), listButton: true})
+	}
+	for _, action := range [...]keymap.Action{keymap.ActionHelp, keymap.ActionSettings} {
+		if label := m.keys.Label(action); label != "" {
+			controls = append(controls, tabControl{label: label})
+		}
+	}
+
+	total := controlsWidth(controls)
+	for len(controls) > 1 && width-total <= labelsEnd {
+		controls = controls[:len(controls)-1]
+		total = controlsWidth(controls)
+	}
+	if len(controls) == 0 || width-total <= labelsEnd {
+		return
+	}
+
+	x := width - total
+	for _, control := range controls {
+		control.rect = image.Rect(x, row, x+lipgloss.Width(control.label), row+1)
+		m.controls = append(m.controls, control)
+		x = control.rect.Max.X + 1
+
+		if control.listButton {
+			m.collapseRect = control.rect
+		}
+	}
+}
+
+// controlsWidth is the cells the controls spend, including the gaps between them.
+func controlsWidth(controls []tabControl) int {
+	total := 0
+	for index, control := range controls {
+		if index > 0 {
+			total++ // the gap between two controls
+		}
+		total += lipgloss.Width(control.label)
 	}
 
 	return total
-}
-
-// innerRect is the area left inside the frame of a box at x, y with the given outer size.
-func innerRect(x, y, width, height int) image.Rectangle {
-	x, y = x+1, y+1
-
-	return image.Rect(x, y, x+common.InnerCells(width), y+common.InnerCells(height))
-}
-
-// markTabs stores the rectangle of every top tab, on the row between the title and
-// the body.
-func (m *Model) markTabs(width int) {
-	m.tabRects = [tabCount]image.Rectangle{}
-
-	column := 0
-	for tab := Tab(0); tab < tabCount; tab++ {
-		size := lipgloss.Width(tabLabels[tab])
-		if column+size > width {
-			return // the labels a narrow row cannot show are not clickable
-		}
-
-		m.tabRects[tab] = image.Rect(column, headerRows-1, column+size, headerRows)
-		column += size + lipgloss.Width(tabSeparator)
-	}
 }
 
 func (m Model) canvas() (int, int) {
@@ -148,105 +201,65 @@ func splitWidth(total, explicit int) int {
 	return common.Clamp(list, 0, total)
 }
 
-// render composes the header, the active tab and the statusbar.
+// render composes the title bar, the tab bar, the active tab and the status bar.
 func (m Model) render() string {
 	width, height := m.canvas()
 
 	lines := make([]string, 0, height)
-	lines = append(lines, styles.Title.Render(common.Clip(" tui-ssh ", width)))
-	lines = append(lines, m.tabsLine(width))
+	lines = append(lines, m.titleRow(width))
+	lines = append(lines, m.tabsRow(width))
 	lines = append(lines, m.body(width, height)...)
-	lines = append(lines, m.statusLine(width))
+	lines = append(lines, m.statusRow(width))
 
 	content := strings.Join(lines, "\n")
+
+	overlayWidth := max(width-overlayBoxChrome, 1)
 	switch {
 	case m.tagPrompt.Visible():
-		return m.promptOverlay(content, m.tagPrompt.View(width-overlayBoxChrome), width, height)
+		return framedOverlay(content, m.tagPrompt.View(overlayWidth), width, height, true)
 	case m.forwardPrompt.Visible():
-		return m.promptOverlay(content, m.forwardPrompt.View(width-overlayBoxChrome), width, height)
+		return framedOverlay(content, m.forwardPrompt.View(overlayWidth), width, height, true)
 	case m.confirm.Visible():
-		return m.confirmOverlay(content, width, height)
+		boxLines := append(m.confirm.View(overlayWidth), "", m.confirmHint())
+
+		return framedOverlay(content, boxLines, width, height, true)
 	case m.help:
-		return m.helpOverlay(content, width, height)
+		return framedOverlay(content, m.helpLines(overlayWidth), width, height, false)
 	case m.settings:
-		return m.settingsOverlay(content, width, height)
+		return framedOverlay(content, m.settingsLines(overlayWidth), width, height, false)
 	}
 
-	return content
+	return m.toastOverlay(content, width, height)
 }
 
-// body renders the framed panels of the active tab, always exactly bodyHeight rows high.
-func (m Model) body(width, height int) []string {
-	rows := bodyHeight(height)
+// titleRow renders the identity and the loaded config centered, with the build
+// label at the right when one was given.
+func (m Model) titleRow(width int) string {
+	title := styles.TitleText.Render("tui-ssh") +
+		styles.TitleBar.Render(" — ") +
+		styles.TitleText.Render(m.configLabel())
 
-	switch m.tab {
-	case TunnelsTab:
-		return common.Fit(m.box(m.tunnels.View(), width, rows, m.focus == FocusTunnels), width, rows)
-	case ConfigTab:
-		return common.Fit(m.box(m.config.View(), width, rows, m.focus == FocusConfig), width, rows)
+	start := max((width-lipgloss.Width(title))/2, 0)
+	row := fillTo("", start, styles.TitleBar) + title
+
+	if version := common.Clip(strings.TrimSpace(m.version), max(width-2, 0)); version != "" {
+		label := styles.VersionText.Render(version)
+		if at := width - lipgloss.Width(label) - 1; at > lipgloss.Width(row) {
+			row = fillTo(row, at, styles.TitleBar) + label
+		}
 	}
 
-	listW := m.listWidthNow(width)
-	detailW := max(width-listW, 0)
-
-	detailLines := common.Fit(m.box(m.detail.View(), detailW, rows, m.focus == FocusDetail), detailW, rows)
-	if listW == 0 {
-		return detailLines // a collapsed list leaves the whole width to the detail
-	}
-
-	listLines := common.Fit(m.box(m.list.View(), listW, rows, m.focus == FocusList), listW, rows)
-
-	out := make([]string, 0, rows)
-	for i := range listLines {
-		out = append(out, listLines[i]+detailLines[i])
-	}
-
-	if m.dragging {
-		out = m.paintSplitter(out, listW)
-	}
-
-	return out
+	return fillTo(row, width, styles.TitleBar)
 }
 
-// box draws content inside a framed box of exactly width x height cells; focused
-// picks the token.
-func (m Model) box(content string, width, height int, focused bool) string {
-	innerW, innerH := common.InnerCells(width), common.InnerCells(height)
-	if innerW < 1 || innerH < 1 {
-		// No room for a frame: the bare content keeps the layout tiling exactly.
-		return strings.Join(common.Fit(content, width, height), "\n")
-	}
-
-	lines := common.Fit(content, innerW, innerH)
-	for i, line := range lines {
-		lines[i] = line + common.ResetStyle // an attribute left open must not reach the frame
-	}
-
-	style := styles.Border
-	if focused {
-		style = styles.BorderFocused
-	}
-
-	return style.Render(strings.Join(lines, "\n"))
-}
-
-// tabsLine renders the top labels plus, in the Hosts tab, the list button on the right.
-func (m Model) tabsLine(width int) string {
-	row := m.tabLabelsLine()
-	if rect := m.collapseBounds(width); rect.Dx() > 0 {
-		row = common.Pad(row, rect.Min.X) + styles.Tab.Render(m.collapseLabel())
-	}
-
-	return common.Pad(row, width)
-}
-
-// tabLabelsLine renders the labels of every tab with their separators.
-func (m Model) tabLabelsLine() string {
-	parts := make([]string, 0, tabCount*2-1)
-
+// tabsRow renders the numbered labels plus the list button and the hints on the
+// right, all of them at the columns their hitboxes stored.
+func (m Model) tabsRow(width int) string {
+	row := ""
 	for tab := Tab(0); tab < tabCount; tab++ {
-		if tab > 0 {
-			parts = append(parts, styles.TabSeparator.Render(tabSeparator))
+		rect := m.tabRects[tab]
+		if rect.Dx() == 0 {
+			break
 		}
 
 		style := styles.Tab
@@ -254,107 +267,193 @@ func (m Model) tabLabelsLine() string {
 			style = styles.TabActive
 		}
 
-		parts = append(parts, style.Render(tabLabels[tab]))
+		row = fillTo(row, rect.Min.X, styles.TabBar) +
+			style.Render(strings.Repeat(" ", tabPad)+tabLabel(tab)+strings.Repeat(" ", tabPad))
 	}
 
-	return strings.Join(parts, "")
+	for _, control := range m.controls {
+		style := styles.TabControl
+		if control.listButton {
+			style = styles.HintKey
+		}
+
+		row = fillTo(row, control.rect.Min.X, styles.TabBar) + style.Render(control.label)
+	}
+
+	return fillTo(row, width, styles.TabBar)
 }
 
-// statusLine shows the config path, the tab, the focus, the hints, the spinner and
-// the toast.
-func (m Model) statusLine(width int) string {
+// body renders the panels of the active tab, always exactly bodyHeight rows high.
+// The base panels draw no frame: the split spends a single divider cell.
+func (m Model) body(width, height int) []string {
+	rows := bodyHeight(height)
+
+	switch m.tab {
+	case TunnelsTab:
+		return fitPanel(m.tunnels.View(), width, rows)
+	case ConfigTab:
+		return fitPanel(m.config.View(), width, rows)
+	}
+
+	listW, detailW := m.panelWidths(width)
+	detailLines := fitPanel(m.detail.View(), detailW, rows)
+	if listW == 0 {
+		return detailLines // a collapsed list leaves the whole width to the detail
+	}
+
+	listLines := fitPanel(m.list.View(), listW, rows)
+	divider := m.dividerStyle().Render(splitDivider)
+
+	for index := range detailLines {
+		detailLines[index] = listLines[index] + divider + detailLines[index]
+	}
+
+	return detailLines
+}
+
+// fitPanel renders a panel view as exactly width x height cells, closing the
+// attribute a clipped row may leave open.
+func fitPanel(view string, width, height int) []string {
+	lines := common.Fit(view, width, height)
+	for index, line := range lines {
+		lines[index] = line + common.ResetStyle
+	}
+
+	return lines
+}
+
+// dividerStyle paints the split divider: the accent marks the seam of the panels
+// that own the keyboard, including while it is being dragged.
+func (m Model) dividerStyle() lipgloss.Style {
+	if m.dragging || m.focus == FocusList || m.focus == FocusDetail {
+		return styles.DividerFocus
+	}
+
+	return styles.Divider
+}
+
+// statusRow renders the bottom bar: the module and its summary on the left, the
+// key hints on the right and the chrome fill between them.
+func (m Model) statusRow(width int) string {
+	left := styles.StatusModule.Render("tui-ssh")
+	if m.loading() {
+		left += styles.StatusBar.Render(" ") + m.spinner.View()
+	}
+	left += styles.StatusBar.Render(common.ColumnSeparator) + styles.StatusText.Render(m.statusSummary())
+
+	if hintRow := m.statusHints(max(width-lipgloss.Width(left)-statusGap, 0)); hintRow != "" {
+		left = fillTo(left, width-lipgloss.Width(hintRow), styles.StatusBar) + hintRow
+	}
+
+	return fillTo(left, width, styles.StatusBar)
+}
+
+// statusSummary is the left block of the status bar: the config, the tab, the
+// focus and the counters the panels already know.
+func (m Model) statusSummary() string {
 	parts := []string{
 		"config: " + m.configLabel(),
 		"tab: " + m.tab.String(),
 		"foco: " + m.focusLabel(),
-		m.tabsHint(),
-		m.keys.Label(keymap.ActionFocusNext) + " foco",
-		m.keys.Label(keymap.ActionHelp) + " ayuda",
-		m.keys.Label(keymap.ActionQuit) + " salir",
 	}
 
-	text := strings.Join(parts, common.ColumnSeparator)
-	if m.toast != "" {
-		text = m.toast + common.ColumnSeparator + text
+	if total := m.list.Total(); total > 0 {
+		parts = append(parts, plural(total, "host", "hosts"))
 	}
-	if m.loading() {
-		text = m.spinner.View() + " " + text
-	}
-
-	return styles.Status.Render(common.Clip(text, width))
-}
-
-// tabsHint names the keys that switch the top tabs, in tab order.
-func (m Model) tabsHint() string {
-	actions := [...]keymap.Action{keymap.ActionTabHosts, keymap.ActionTabTunnels, keymap.ActionTabConfig}
-
-	labels := make([]string, 0, len(actions))
-	for _, action := range actions {
-		labels = append(labels, m.keys.Label(action))
+	if running := m.runningCount(); running > 0 {
+		parts = append(parts, plural(running, "túnel", "túneles"))
 	}
 
-	return strings.Join(labels, "/") + " tabs"
+	return strings.Join(parts, common.ColumnSeparator)
 }
 
-// helpOverlay centers the help box over the layout without changing its size.
-func (m Model) helpOverlay(base string, width, height int) string {
-	box := styles.Help.Render(strings.Join(m.helpLines(width-overlayBoxChrome), "\n"))
+// statusHints renders the key pairs of the status bar from the right, skipping the
+// ones the available width cannot show.
+func (m Model) statusHints(avail int) string {
+	pairs := [][2]string{
+		{m.keys.Label(keymap.ActionFocusNext), "foco"},
+		{m.keys.Label(keymap.ActionHelp), "ayuda"},
+		{m.keys.Label(keymap.ActionSettings), "ajustes"},
+		{m.keys.Label(keymap.ActionQuit), "salir"},
+	}
+	separator := styles.StatusBar.Render(common.ColumnSeparator)
+
+	row := ""
+	for index := len(pairs) - 1; index >= 0; index-- {
+		key := pairs[index][0]
+		if key == "" {
+			continue
+		}
+
+		pair := styles.HintKey.Render(key) + styles.StatusText.Render(" "+pairs[index][1])
+		next := pair
+		if row != "" {
+			next = pair + separator + row
+		}
+		if lipgloss.Width(next) > avail {
+			continue
+		}
+		row = next
+	}
+
+	return row
+}
+
+// toastOverlay draws the toast at the bottom right, over the layout. The field
+// keeps the notify prefix; the display drops it.
+func (m Model) toastOverlay(base string, width, height int) string {
+	// The toast may quote an external error, so its control characters go first.
+	text := strings.TrimSpace(strings.TrimPrefix(m.toast, toastPrefix))
+	text = strings.TrimSpace(domain.StripControlChars(text))
+	if text == "" {
+		return base
+	}
+
+	text = common.Clip(text, max(width-toastChrome-2, 1))
+	box := styles.Toast.Render(styles.ToastIcon.Render("✓ ") + styles.ToastText.Render(text))
+	if lipgloss.Height(box) > height {
+		return base
+	}
+
+	x := max(width-lipgloss.Width(box)-1, 0)
+	y := max(height-lipgloss.Height(box)-2, 0)
+
+	return placeBox(base, box, x, y, width, height)
+}
+
+// framedOverlay frames and centers the lines of an overlay over the layout.
+func framedOverlay(base string, lines []string, width, height int, focused bool) string {
+	box := styles.ModalBox(focused).Render(strings.Join(lines, "\n"))
 
 	return overlayBox(base, box, width, height)
-}
-
-// settingsOverlay centers the read-only settings box over the layout.
-func (m Model) settingsOverlay(base string, width, height int) string {
-	box := styles.Help.Render(strings.Join(m.settingsLines(width-overlayBoxChrome), "\n"))
-
-	return overlayBox(base, box, width, height)
-}
-
-// promptOverlay centers an already rendered prompt over the layout.
-func (m Model) promptOverlay(base string, lines []string, width, height int) string {
-	box := styles.Help.Render(strings.Join(lines, "\n"))
-
-	return overlayBox(base, box, width, height)
-}
-
-// confirmOverlay centers the confirmation over the layout, with its own frame.
-func (m Model) confirmOverlay(base string, width, height int) string {
-	lines := append(m.confirm.View(width-overlayBoxChrome), "", m.confirmHint())
-	box := styles.Help.Render(strings.Join(lines, "\n"))
-
-	return overlayBox(base, box, width, height)
-}
-
-// confirmHint is the esc line every confirmation documents.
-func (m Model) confirmHint() string {
-	return styles.MetaPlain.Render("esc también cancela")
 }
 
 // helpLines renders the full keymap shown by the help overlay.
 func (m Model) helpLines(width int) []string {
 	lines := make([]string, 0, 24)
-	lines = append(lines, styles.HelpTitle.Render("tui-ssh · atajos"), "")
+	lines = append(lines, styles.ModalTitle.Render("tui-ssh · atajos"), "")
 
 	for _, binding := range m.keys.Bindings(keymap.ScopeRoot) {
 		lines = append(lines, m.helpLine(binding))
 	}
 
-	lines = append(lines, "", styles.HelpTitle.Render("hosts"))
+	lines = append(lines, "", styles.ModalTitle.Render("hosts"))
 	for _, binding := range m.keys.Bindings(keymap.ScopeHosts) {
 		lines = append(lines, m.helpLine(binding))
 	}
 
-	lines = append(lines, "", styles.HelpTitle.Render("túneles"))
+	lines = append(lines, "", styles.ModalTitle.Render("túneles"))
 	for _, binding := range m.keys.Bindings(keymap.ScopeTunnels) {
 		lines = append(lines, m.helpLine(binding))
 	}
 
-	lines = append(lines, "", styles.HelpTitle.Render("config"))
+	lines = append(lines, "", styles.ModalTitle.Render("config"))
 	for _, binding := range m.keys.Bindings(keymap.ScopeConfigView) {
 		lines = append(lines, m.helpLine(binding))
 	}
 
-	lines = append(lines, "", styles.HelpKey.Render("esc")+"  cerrar la ayuda o reenviarla al panel")
+	lines = append(lines, "", styles.ModalKey.Render("esc")+
+		styles.ModalHint.Render("  cerrar la ayuda o reenviarla al panel"))
 
 	limit := max(width, 1)
 	for index, line := range lines {
@@ -366,7 +465,8 @@ func (m Model) helpLines(width int) []string {
 
 // helpLine renders one binding: its keys and its description.
 func (m Model) helpLine(binding keymap.Binding) string {
-	return styles.HelpKey.Render(common.PadRight(m.keys.Label(binding.Action), 12)) + " " + binding.Desc
+	return styles.ModalKey.Render(common.PadRight(m.keys.Label(binding.Action), 12)) + " " +
+		styles.ModalHint.Render(binding.Desc)
 }
 
 // settingsLines renders the settings summary: the file, the theme, the ssh config
@@ -375,25 +475,26 @@ func (m Model) settingsLines(width int) []string {
 	actions := m.overrideActions()
 
 	lines := make([]string, 0, len(actions)+10)
-	lines = append(lines, styles.HelpTitle.Render("configuración"))
-	lines = append(lines, "archivo: "+m.settingsFileLabel())
-	lines = append(lines, "tema: "+styles.CurrentTheme().Name)
-	lines = append(lines, "ssh: "+m.cfg.SSHConfig)
-	lines = append(lines, "binario ssh: "+m.cfg.SSHBinary)
-	lines = append(lines, "runtime: "+m.runtimeLabel())
-	lines = append(lines, "detalle: "+m.detailLayoutName())
-	lines = append(lines, fmt.Sprintf("overrides: %d", len(actions)))
+	lines = append(lines, styles.ModalTitle.Render("configuración"))
+	lines = append(lines, styles.ModalHint.Render("archivo: "+m.settingsFileLabel()))
+	lines = append(lines, styles.ModalHint.Render("tema: "+styles.CurrentTheme().Name))
+	lines = append(lines, styles.ModalHint.Render("ssh: "+m.cfg.SSHConfig))
+	lines = append(lines, styles.ModalHint.Render("binario ssh: "+m.cfg.SSHBinary))
+	lines = append(lines, styles.ModalHint.Render("runtime: "+m.runtimeLabel()))
+	lines = append(lines, styles.ModalHint.Render("detalle: "+m.detailLayoutName()))
+	lines = append(lines, styles.ModalHint.Render(fmt.Sprintf("overrides: %d", len(actions))))
 
 	if len(actions) == 0 {
-		lines = append(lines, "sin overrides")
+		lines = append(lines, styles.ModalHint.Render("sin overrides"))
 	} else {
 		for _, action := range actions {
-			lines = append(lines, "  "+action+": "+strings.Join(m.cfg.Keys[action], " / "))
+			lines = append(lines, styles.ModalHint.Render("  "+action+": "+strings.Join(m.cfg.Keys[action], " / ")))
 		}
 	}
 
-	lines = append(lines, "", "edita el archivo y reinicia para aplicar", "")
-	lines = append(lines, m.keys.Label(keymap.ActionSettings)+" / esc: cerrar")
+	lines = append(lines, "", styles.ModalHint.Render("edita el archivo y reinicia para aplicar"), "")
+	lines = append(lines, styles.ModalKey.Render(m.keys.Label(keymap.ActionSettings))+
+		styles.ModalHint.Render(" / esc: cerrar"))
 
 	limit := max(width, 1)
 	for index, line := range lines {
@@ -426,71 +527,80 @@ func (m Model) overrideActions() []string {
 	return actions
 }
 
-// overlayBox centers an already rendered box over base without resizing base.
+// confirmHint is the esc line every confirmation documents.
+func (m Model) confirmHint() string {
+	return styles.ModalHint.Render("esc también cancela")
+}
+
+// fillTo pads row with the chrome background up to column cells, clipping it when
+// it is already longer.
+func fillTo(row string, column int, fill lipgloss.Style) string {
+	row = common.Clip(row, column)
+	if gap := column - lipgloss.Width(row); gap > 0 {
+		return row + fill.Render(strings.Repeat(" ", gap))
+	}
+
+	return row
+}
+
+// overlayBox centers an already rendered box over base without resizing base. A box
+// wider than the canvas is clipped instead of overflowing it.
 func overlayBox(base, box string, width, height int) string {
 	boxLines := strings.Split(box, "\n")
+	boxWidth := 0
+	for _, line := range boxLines {
+		boxWidth = max(boxWidth, lipgloss.Width(line))
+	}
 
-	left := max((width-lipgloss.Width(box))/2, 0)
+	boxWidth = min(boxWidth, width)
+	if boxWidth <= 0 {
+		return base
+	}
+
+	boxLines = clipBox(boxLines, boxWidth)
+	left := max((width-boxWidth)/2, 0)
 	top := max((height-len(boxLines))/2, 0)
 
+	return placeBox(base, strings.Join(boxLines, "\n"), left, top, width, height)
+}
+
+// clipBox cuts every line of a rendered box to width cells.
+func clipBox(lines []string, width int) []string {
+	out := make([]string, len(lines))
+	for index, line := range lines {
+		out[index] = common.Clip(line, width)
+	}
+
+	return out
+}
+
+// placeBox draws a rendered box at (x, y) over base, row by row, clipping it to the
+// canvas and never changing the size of base.
+func placeBox(base, box string, x, y, width, height int) string {
 	lines := strings.Split(base, "\n")
-	for i, line := range boxLines {
-		row := top + i
-		if row < 0 || row >= len(lines) {
+	boxLines := strings.Split(box, "\n")
+
+	for index, line := range boxLines {
+		row := y + index
+		if row < 0 || row >= len(lines) || row >= height {
 			continue
 		}
 
-		lines[row] = strings.Repeat(" ", left) + line
+		lines[row] = spliceRow(lines[row], x, line, lipgloss.Width(line), width)
 	}
 
 	return strings.Join(lines, "\n")
 }
 
-// paintSplitter redraws the two cells of the shared border with the handle token.
-func (m Model) paintSplitter(rows []string, listW int) []string {
-	if !m.canSplit() {
-		return rows
-	}
+// spliceRow replaces width cells of base, starting at x, with piece.
+func spliceRow(base string, x int, piece string, cells, width int) string {
+	left := common.Pad(base, x)
+	right := common.Tail(base, x+cells)
 
-	style := lipgloss.NewStyle().Foreground(lipgloss.Color(styles.CurrentTheme().Border))
-	if m.dragging {
-		style = lipgloss.NewStyle().Foreground(lipgloss.Color(styles.CurrentTheme().Accent))
-	}
-	handle := style.Render("││")
-
-	// The top and the bottom rows keep the corners of the two boxes.
-	for i := 1; i < len(rows)-1; i++ {
-		rows[i] = common.Clip(rows[i], listW-1) + handle + common.Tail(rows[i], listW+1)
-	}
-
-	return rows
+	return common.Pad(left+piece+right, width)
 }
 
-// canSplit reports whether the Hosts tab shows a draggable splitter: a list beside
-// the detail.
-func (m Model) canSplit() bool {
-	width, _ := m.canvas()
-	if m.detailSingle || width < splitThreshold {
-		return false
-	}
-	listW := m.listWidthNow(width)
-
-	return m.tab == HostsTab && listW > 0 && width > listW
-}
-
-// listWidthNow returns the outer width of the list, or zero while it is collapsed.
-func (m Model) listWidthNow(width int) int {
-	if m.listCollapsed {
-		return 0
-	}
-	if m.detailSingle || width < splitThreshold {
-		return 0
-	}
-
-	return splitWidth(width, m.listWidth)
-}
-
-// configLabel is the ssh config the TUI reads, shortened for the status bar.
+// configLabel is the ssh config the TUI reads, shortened for the chrome.
 func (m Model) configLabel() string {
 	if strings.TrimSpace(m.cfg.SSHConfig) == "" {
 		return "-"
@@ -529,6 +639,36 @@ func (m Model) focusLabel() string {
 	default:
 		return "lista"
 	}
+}
+
+// showListButton reports whether the tab row can offer the list toggle: the Hosts
+// tab in split mode, where collapsing the list changes the body.
+func (m Model) showListButton(width int) bool {
+	return m.tab == HostsTab && !m.detailSingle && width >= splitThreshold
+}
+
+// canSplit reports whether the Hosts tab shows a draggable splitter: a list beside
+// the detail.
+func (m Model) canSplit() bool {
+	width, _ := m.canvas()
+	if m.detailSingle || width < splitThreshold {
+		return false
+	}
+	listW := m.listWidthNow(width)
+
+	return m.tab == HostsTab && listW > 0 && width > listW
+}
+
+// listWidthNow returns the width of the list, or zero while it is collapsed.
+func (m Model) listWidthNow(width int) int {
+	if m.listCollapsed {
+		return 0
+	}
+	if m.detailSingle || width < splitThreshold {
+		return 0
+	}
+
+	return splitWidth(width, m.listWidth)
 }
 
 // shortPath keeps the last two components of a path.

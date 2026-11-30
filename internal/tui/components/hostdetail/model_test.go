@@ -55,7 +55,7 @@ func TestDeclaredFallback(t *testing.T) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
 	}
-	if !strings.Contains(view, "forwards") || !strings.Contains(view, "pg") {
+	if !strings.Contains(view, "FORWARDS") || !strings.Contains(view, "pg") {
 		t.Errorf("view does not list the declared forwards:\n%s", view)
 	}
 }
@@ -118,6 +118,35 @@ func TestClear(t *testing.T) {
 	}
 	if !strings.Contains(m.View(), "selecciona") {
 		t.Errorf("view after Clear = %q", m.View())
+	}
+}
+
+// TestViewDrawsThePanelChrome pins the fixed header and footer: DETALLE names the
+// panel, the alias lives on the header band and the keys close the column.
+func TestViewDrawsThePanelChrome(t *testing.T) {
+	m := newDetail()
+	m.SetHost(sampleHost())
+
+	lines := strings.Split(m.View(), "\n")
+	if !strings.Contains(lines[0], "DETALLE") {
+		t.Errorf("header = %q, want DETALLE", lines[0])
+	}
+	if !strings.Contains(lines[0], "gd-vps") {
+		t.Errorf("header = %q, want the alias on the right", lines[0])
+	}
+
+	footer := lines[len(lines)-1]
+	for _, want := range []string{"enter", "conectar", "túnel", "etiquetas"} {
+		if !strings.Contains(footer, want) {
+			t.Errorf("footer = %q, want %q", footer, want)
+		}
+	}
+
+	view := m.View()
+	for _, corner := range []string{"╭", "╮", "╰", "╯"} {
+		if strings.Contains(view, corner) {
+			t.Errorf("the panel is framed with %q:\n%s", corner, view)
+		}
 	}
 }
 
