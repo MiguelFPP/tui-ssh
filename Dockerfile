@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.27.4-alpine AS base
+FROM golang:1.27.5-alpine AS base
 WORKDIR /src
 ENV CGO_ENABLED=0
 ENV GOTOOLCHAIN=local
