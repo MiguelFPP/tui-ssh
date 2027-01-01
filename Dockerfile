@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /out/tui-ssh ./cmd/tui-ssh
 
-FROM alpine:3.24.4 AS runtime
+FROM alpine:3.25.1 AS runtime
 # ncurses-terminfo-base ships the terminfo database Bubble Tea needs to render inside the container.
 RUN apk add --no-cache ca-certificates tzdata ncurses-terminfo-base openssh-client \
     && adduser -D -H -u 10001 app
